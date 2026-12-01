@@ -8,7 +8,9 @@ All notable changes to Rayo. Format: [Keep a Changelog](https://keepachangelog.c
 
 ### Added
 
-- **Open ports** button in the top bar: lists the TCP ports your programs are listening on (dev servers, APIs…), with **Open** (`http://localhost:<port>` in the browser) and **Kill** (ends that process). Refreshes every 2 s while open; Windows services are left out.
+- **Side panel** with two tabs, docked on the right (it slides in and the terminals make room; drag its edge to resize):
+  - **Ports**: the TCP ports your programs are listening on (dev servers, APIs…), one card each with **Open** (`http://localhost:<port>` in the browser) and **Kill** (ends that process). Refreshes every 2 s; Windows services are left out.
+  - **Agents** (replaces the old popover): a card per running AI agent (click to jump to its pane), Claude Code usage as big-number tiles, a progress bar for the 5 h window and per-model bars.
 
 ### Fixed
 
@@ -93,7 +95,9 @@ Or download `rayo.exe` below and run it. Windows may show a SmartScreen warning 
 
 ### Añadido
 
-- Botón **Puertos abiertos** en la barra superior: lista los puertos TCP en los que escuchan tus programas (servidores de desarrollo, APIs…), con **Abrir** (`http://localhost:<puerto>` en el navegador) y **Terminar** (cierra ese proceso). Se actualiza cada 2 s mientras está abierto; los servicios de Windows no aparecen.
+- **Panel lateral** con dos pestañas, anclado a la derecha (entra deslizándose y las terminales le hacen sitio; arrastra su borde para cambiar el ancho):
+  - **Puertos**: los puertos TCP en los que escuchan tus programas (servidores de desarrollo, APIs…), una tarjeta por puerto con **Abrir** (`http://localhost:<puerto>` en el navegador) y **Terminar** (cierra ese proceso). Se actualiza cada 2 s; los servicios de Windows no aparecen.
+  - **Agentes** (sustituye al antiguo desplegable): una tarjeta por agente de IA en ejecución (clic para ir a su panel), el uso de Claude Code en tarjetas con cifras grandes, barra de progreso de la ventana de 5 h y barras por modelo.
 
 ### Arreglado
 

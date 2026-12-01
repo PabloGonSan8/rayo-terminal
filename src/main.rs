@@ -367,11 +367,11 @@ struct App {
     scroll_acc: f32,
     error: Option<String>,
     title: String,
-    /// Agents popover open, anchored at this point.
-    agents_at: Option<Pos2>,
+    /// Right-hand panel (agents / ports) shown, and which tab.
+    side_open: bool,
+    side_tab: Side,
     usage: std::sync::Arc<std::sync::Mutex<Option<agents::Usage>>>,
-    /// Ports popover open, anchored at this point; last scan and when it ran.
-    ports_at: Option<Pos2>,
+    /// Last open-ports scan and when it ran.
     ports: (Vec<procs::Port>, f64),
     update: std::sync::Arc<std::sync::Mutex<update::State>>,
     /// Started on a folder from the command line: don't overwrite the saved session.
@@ -451,8 +451,8 @@ impl App {
                 )
             }),
             title: String::new(),
-            agents_at: None,
-            ports_at: None,
+            side_open: false,
+            side_tab: Side::Agents,
             ports: (vec![], f64::NEG_INFINITY),
             usage: Default::default(),
             update: Default::default(),
@@ -1513,17 +1513,10 @@ impl App {
                         .circle_filled(b.rect.right_top() + Vec2::new(-7.0, 7.0), 3.0, t.accent);
                 }
                 if b.clicked() {
-                    self.agents_at = self.agents_at.is_none().then_some(b.rect.right_bottom());
-                    if self.agents_at.is_some() {
-                        self.ports_at = None;
-                        self.refresh_usage(ctx);
-                    }
+                    self.toggle_side(ctx, Side::Agents);
                 }
-                let b = chrome::icon_button(ui, Icon::Ports, i18n::t("Puertos abiertos"), s, t);
-                if b.clicked() {
-                    self.ports_at = self.ports_at.is_none().then_some(b.rect.right_bottom());
-                    self.ports.1 = f64::NEG_INFINITY; // rescan now
-                    self.agents_at = None;
+                if chrome::icon_button(ui, Icon::Ports, i18n::t("Puertos abiertos"), s, t).clicked() {
+                    self.toggle_side(ctx, Side::Ports);
                 }
                 if chrome::icon_button(
                     ui,
@@ -2508,193 +2501,269 @@ impl App {
         });
     }
 
-    fn agents_popover(&mut self, ctx: &egui::Context) {
-        let Some(at) = self.agents_at else { return };
+    /// Right-hand panel with the AI agents and the open ports, docked beside the
+    /// terminals (they shrink to make room) and sliding in from the edge.
+    fn side_panel(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let t = self.theme();
-        let list = self.agents();
+        let mut open = self.side_open;
+        let tab = self.side_tab;
+        if open && tab == Side::Ports {
+            // ponytail: synchronous rescan every 2 s while visible; the table read takes ~1 ms.
+            let now = ctx.input(|i| i.time);
+            if now - self.ports.1 > 2.0 {
+                self.ports = (procs::listening_ports(), now);
+            }
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
+        let agents = self.agents();
         let tab_names: Vec<String> = self.tabs.iter().map(|tb| self.tab_label(tb)).collect();
         let usage = self.usage.locked().clone();
+        let ports = &self.ports.0;
+        let mut switch = None;
         let mut go = None;
-        let area = egui::Area::new(Id::unique("agents"))
-            .order(egui::Order::Foreground)
-            .pivot(Align2::RIGHT_TOP)
-            .fixed_pos(at + Vec2::new(0.0, 4.0))
-            .show(ctx, |ui| {
+        let mut kill = None;
+        egui::Panel::right("side")
+            .resizable(true)
+            .default_size(360.0)
+            .size_range(300.0..=560.0)
+            .show_separator_line(false)
+            .frame(
                 egui::Frame::new()
                     .fill(t.bg2())
                     .stroke(Stroke::new(1.0, t.border()))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width(300.0);
-                        ui.label(RichText::new(i18n::t("Agentes activos")).size(13.0).strong().color(t.fg));
-                        ui.add_space(4.0);
-                        if list.is_empty() {
-                            ui.label(RichText::new(i18n::t("Ninguno en ejecución")).size(12.0).color(t.muted()));
+                    .inner_margin(egui::Margin::symmetric(14, 12)),
+            )
+            .show_collapsible(ui, &mut open, |ui| {
+                // Header: segmented tabs + close.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (side, icon, label, count) in [
+                        (Side::Agents, Icon::Agents, i18n::t("Agentes"), agents.len()),
+                        (Side::Ports, Icon::Ports, i18n::t("Puertos"), ports.len()),
+                    ] {
+                        if seg_tab(ui, t, icon, label, count, tab == side).clicked() {
+                            switch = Some(side);
                         }
-                        for (tab, id, name, what, secs) in &list {
-                            let time = secs
-                                .map(|s| format!("  ·  {}m {:02}s", s / 60, s % 60))
-                                .unwrap_or_default();
-                            let text = format!("{name}  ·  {}{time}\n{what}", tab_names[*tab]);
-                            if ui
-                                .add(egui::Button::new(RichText::new(text).size(12.0).color(t.fg)).frame(false))
-                                .on_hover_text(i18n::t("Ir al panel"))
-                                .clicked()
-                            {
-                                go = Some((*tab, *id));
-                            }
-                        }
-                        ui.separator();
-                        ui.label(RichText::new(i18n::t("Uso de Claude Code")).size(13.0).strong().color(t.fg));
-                        ui.label(
-                            RichText::new(i18n::t("Aproximado · solo sesiones de este equipo"))
-                                .size(11.0)
-                                .color(t.muted()),
-                        );
-                        ui.add_space(6.0);
-                        let heading = |ui: &mut Ui, s: &str| {
-                            ui.label(RichText::new(s).size(12.0).strong().color(t.fg));
-                        };
-                        let line = |ui: &mut Ui, s: String| {
-                            ui.label(RichText::new(s).size(12.0).color(t.muted()));
-                        };
-                        match usage {
-                            None => line(ui, i18n::t("Calculando…").into()),
-                            Some(u) => {
-                                heading(ui, i18n::t("Sesión actual (5 h)"));
-                                line(
-                                    ui,
-                                    format!(
-                                        "{} tokens · {} {}",
-                                        agents::short(u.last_5h.total()),
-                                        u.messages_5h,
-                                        i18n::pick("respuestas", "responses"),
-                                    ),
-                                );
-                                if let Some(d) = u.resets_in(std::time::SystemTime::now()) {
-                                    let m = d.as_secs() / 60;
-                                    line(ui, format!("{} {}h {:02}m", i18n::pick("Se reinicia en", "Resets in"), m / 60, m % 60));
-                                }
-                                ui.add_space(6.0);
-                                heading(ui, i18n::t("Últimos 7 días"));
-                                line(ui, format!("{} tokens", agents::short(u.last_7d.total())));
-                                if !u.by_model.is_empty() {
-                                    ui.add_space(6.0);
-                                    heading(ui, i18n::t("Por modelo (7 días)"));
-                                    let total = u.by_model.iter().map(|m| m.1).sum::<u64>().max(1) as f32;
-                                    for (model, n) in &u.by_model {
-                                        let frac = *n as f32 / total;
-                                        ui.horizontal(|ui| {
-                                            ui.add_sized(
-                                                [110.0, 14.0],
-                                                egui::Label::new(RichText::new(model).size(11.5).color(t.fg)).truncate(),
-                                            );
-                                            let (r, _) = ui.allocate_exact_size(Vec2::new(120.0, 8.0), Sense::hover());
-                                            ui.painter().rect_filled(r, 3.0, t.bg3());
-                                            let mut f = r;
-                                            f.set_width(r.width() * frac);
-                                            ui.painter().rect_filled(f, 3.0, t.accent);
-                                            ui.label(RichText::new(format!("{:.0}%", frac * 100.0)).size(11.5).color(t.muted()));
-                                        });
-                                    }
-                                }
-                            }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if chrome::icon_button(
+                            ui,
+                            Icon::SmallClose,
+                            i18n::t("Cerrar panel"),
+                            Vec2::splat(24.0),
+                            t,
+                        )
+                        .clicked()
+                        {
+                            switch = Some(tab); // same tab again = close
                         }
                     });
-            });
-        if let Some((tab, id)) = go {
-            self.active = tab;
-            self.tabs[tab].focus = id;
-            self.agents_at = None;
-        }
-        // Close on Esc or a click outside (the top bar toggles it itself).
-        let outside = ctx.input(|i| {
-            i.pointer.any_click()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| p.y > BAR_H && !area.response.rect.contains(p))
-        });
-        if outside || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.agents_at = None;
-        }
-    }
-
-    /// Listening ports of the user's processes: open in the browser or end the process.
-    fn ports_popover(&mut self, ctx: &egui::Context) {
-        let Some(at) = self.ports_at else { return };
-        let t = self.theme();
-        // ponytail: synchronous rescan every 2 s while open; the table read takes ~1 ms.
-        let now = ctx.input(|i| i.time);
-        if now - self.ports.1 > 2.0 {
-            self.ports = (procs::listening_ports(), now);
-        }
-        ctx.request_repaint_after(std::time::Duration::from_secs(2));
-        let mut kill = None;
-        let area = egui::Area::new(Id::unique("ports"))
-            .order(egui::Order::Foreground)
-            .pivot(Align2::RIGHT_TOP)
-            .fixed_pos(at + Vec2::new(0.0, 4.0))
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(t.bg2())
-                    .stroke(Stroke::new(1.0, t.border()))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width(320.0);
-                        ui.label(RichText::new(i18n::t("Puertos abiertos")).size(13.0).strong().color(t.fg));
-                        ui.add_space(4.0);
-                        if self.ports.0.is_empty() {
-                            ui.label(RichText::new(i18n::t("Ningún puerto escuchando")).size(12.0).color(t.muted()));
-                        }
-                        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                            for p in &self.ports.0 {
-                                ui.horizontal(|ui| {
-                                    ui.add_sized(
-                                        [56.0, 18.0],
+                });
+                ui.add_space(12.0);
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| match tab {
+                        Side::Agents => {
+                            section(ui, t, i18n::t("En ejecución"));
+                            if agents.is_empty() {
+                                empty(
+                                    ui,
+                                    t,
+                                    Icon::Agents,
+                                    i18n::t("Ningún agente en ejecución"),
+                                    i18n::t("Lanza claude, codex o gemini en una pestaña y aparecerá aquí."),
+                                );
+                            }
+                            for (tab, id, name, what, secs) in &agents {
+                                let r = card(ui, t, |ui| {
+                                    ui.horizontal(|ui| {
+                                        status_dot(ui, t.success());
+                                        ui.label(RichText::new(*name).size(14.0).strong().color(t.fg));
+                                        pill(ui, t, &tab_names[*tab]);
+                                        if let Some(s) = secs {
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                ui.label(
+                                                    RichText::new(format!("{}m {:02}s", s / 60, s % 60))
+                                                        .size(12.0)
+                                                        .monospace()
+                                                        .color(t.muted()),
+                                                );
+                                            });
+                                        }
+                                    });
+                                    ui.add(
                                         egui::Label::new(
-                                            RichText::new(format!(":{}", p.port)).size(12.0).strong().color(t.accent),
-                                        ),
+                                            RichText::new(what).size(12.0).monospace().color(t.muted()),
+                                        )
+                                        .truncate(),
                                     );
-                                    ui.add_sized(
-                                        [140.0, 18.0],
-                                        egui::Label::new(RichText::new(&p.name).size(12.0).color(t.fg)).truncate(),
-                                    )
-                                    .on_hover_text(format!("PID {}", p.pid));
+                                });
+                                if r.on_hover_text(i18n::t("Ir al panel")).clicked() {
+                                    go = Some((*tab, *id));
+                                }
+                            }
+                            ui.add_space(14.0);
+                            section(ui, t, i18n::t("Uso de Claude Code"));
+                            let Some(u) = &usage else {
+                                ui.label(RichText::new(i18n::t("Calculando…")).size(12.0).color(t.muted()));
+                                return;
+                            };
+                            ui.columns(2, |c| {
+                                stat(
+                                    &mut c[0],
+                                    t,
+                                    i18n::t("Sesión actual (5 h)"),
+                                    agents::short(u.last_5h.total()),
+                                    format!("{} {}", u.messages_5h, i18n::pick("respuestas", "responses")),
+                                );
+                                stat(
+                                    &mut c[1],
+                                    t,
+                                    i18n::t("Últimos 7 días"),
+                                    agents::short(u.last_7d.total()),
+                                    "tokens".into(),
+                                );
+                            });
+                            if let Some(d) = u.resets_in(std::time::SystemTime::now()) {
+                                ui.add_space(10.0);
+                                let m = d.as_secs() / 60;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(i18n::pick("Ventana de 5 h", "5 h window"))
+                                            .size(11.5)
+                                            .color(t.muted()),
+                                    );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        let btn = |s: &str| egui::Button::new(RichText::new(s).size(11.5)).corner_radius(5);
-                                        if ui
-                                            .add(btn(i18n::t("Terminar")))
-                                            .on_hover_text(i18n::t("Termina el proceso"))
-                                            .clicked()
-                                        {
-                                            kill = Some((p.pid, p.name.clone()));
-                                        }
-                                        if ui.add(btn(i18n::t("Abrir"))).clicked() {
-                                            ctx.open_url(egui::OpenUrl::new_tab(format!("http://localhost:{}", p.port)));
-                                        }
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {}h {:02}m",
+                                                i18n::pick("reinicia en", "resets in"),
+                                                m / 60,
+                                                m % 60
+                                            ))
+                                            .size(11.5)
+                                            .color(t.muted()),
+                                        );
+                                    });
+                                });
+                                bar(ui, t, 1.0 - d.as_secs_f32() / (5.0 * 3600.0), t.accent, 6.0);
+                            }
+                            if !u.by_model.is_empty() {
+                                ui.add_space(14.0);
+                                section(ui, t, i18n::t("Por modelo (7 días)"));
+                                let total = u.by_model.iter().map(|m| m.1).sum::<u64>().max(1) as f32;
+                                for (model, n) in &u.by_model {
+                                    let frac = *n as f32 / total;
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(model).size(12.0).color(t.fg));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(
+                                                RichText::new(format!("{:.0}%", frac * 100.0))
+                                                    .size(12.0)
+                                                    .monospace()
+                                                    .color(t.muted()),
+                                            );
+                                        });
+                                    });
+                                    bar(ui, t, frac, t.branch(), 4.0);
+                                    ui.add_space(6.0);
+                                }
+                            }
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(i18n::t("Aproximado · solo sesiones de este equipo"))
+                                    .size(11.0)
+                                    .color(t.faint()),
+                            );
+                        }
+                        Side::Ports => {
+                            section(ui, t, i18n::t("Escuchando"));
+                            if ports.is_empty() {
+                                empty(
+                                    ui,
+                                    t,
+                                    Icon::Ports,
+                                    i18n::t("Ningún puerto escuchando"),
+                                    i18n::t("Arranca un servidor (npm run dev, python -m http.server…) y aparecerá aquí."),
+                                );
+                            }
+                            for p in ports {
+                                let url = format!("http://localhost:{}", p.port);
+                                card(ui, t, |ui| {
+                                    ui.horizontal(|ui| {
+                                        status_dot(ui, t.success());
+                                        ui.label(
+                                            RichText::new(format!(":{}", p.port))
+                                                .size(20.0)
+                                                .strong()
+                                                .monospace()
+                                                .color(t.accent),
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            let kill_btn = egui::Button::new(
+                                                RichText::new(i18n::t("Terminar")).size(12.0).color(t.error()),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::new(1.0, t.error().gamma_multiply(0.5)))
+                                            .corner_radius(6);
+                                            if ui.add(kill_btn).on_hover_text(i18n::t("Termina el proceso")).clicked() {
+                                                kill = Some((p.pid, p.name.clone()));
+                                            }
+                                            let open_btn = egui::Button::new(
+                                                RichText::new(format!("{} ↗", i18n::t("Abrir")))
+                                                    .size(12.0)
+                                                    .color(t.bg),
+                                            )
+                                            .fill(t.accent)
+                                            .corner_radius(6);
+                                            if ui.add(open_btn).on_hover_text(&url).clicked() {
+                                                ctx.open_url(egui::OpenUrl::new_tab(&url));
+                                            }
+                                        });
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(16.0);
+                                        ui.label(RichText::new(&p.name).size(12.5).color(t.fg));
+                                        ui.label(
+                                            RichText::new(format!("PID {}", p.pid))
+                                                .size(11.5)
+                                                .monospace()
+                                                .color(t.faint()),
+                                        );
                                     });
                                 });
                             }
-                        });
+                        }
                     });
             });
+        self.side_open = open;
+        if let Some(side) = switch {
+            self.toggle_side(ctx, side);
+        }
+        if let Some((tab, id)) = go {
+            self.active = tab;
+            self.tabs[tab].focus = id;
+        }
         if let Some((pid, name)) = kill {
             if !procs::terminate(pid) {
-                self.error = Some(format!("{} {name} (PID {pid})", i18n::pick("No se pudo cerrar", "Could not end")));
+                self.error = Some(format!(
+                    "{} {name} (PID {pid})",
+                    i18n::pick("No se pudo cerrar", "Could not end")
+                ));
             }
             self.ports.1 = f64::NEG_INFINITY;
         }
-        // Close on Esc or a click outside (the top bar toggles it itself).
-        let outside = ctx.input(|i| {
-            i.pointer.any_click()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| p.y > BAR_H && !area.response.rect.contains(p))
-        });
-        if outside || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.ports_at = None;
+    }
+
+    /// Top-bar buttons and panel tabs: open on `side`, or close if already showing it.
+    fn toggle_side(&mut self, ctx: &egui::Context, side: Side) {
+        self.side_open = !(self.side_open && self.side_tab == side);
+        self.side_tab = side;
+        if self.side_open {
+            match side {
+                Side::Agents => self.refresh_usage(ctx),
+                Side::Ports => self.ports.1 = f64::NEG_INFINITY,
+            }
         }
     }
 
@@ -3011,6 +3080,7 @@ impl eframe::App for App {
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(bg))
             .show(ui, |ui| self.title_bar(ui, &ctx));
+        self.side_panel(ui, &ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| {
@@ -3035,8 +3105,6 @@ impl eframe::App for App {
             self.settings(&ctx);
         }
         self.finish_update(&ctx);
-        self.agents_popover(&ctx);
-        self.ports_popover(&ctx);
         self.find_bar(&ctx);
         self.error_toast(&ctx);
         // Window close (button, Alt+F4, taskbar): ask first if something is running.
@@ -3053,6 +3121,144 @@ impl eframe::App for App {
 }
 
 /// Warp-style completion list floating above the editor. Returns a clicked entry.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Agents,
+    Ports,
+}
+
+/// Rounded card; the whole card is clickable (accent outline on hover).
+fn card(ui: &mut Ui, t: &Theme, add: impl FnOnce(&mut Ui)) -> egui::Response {
+    let inner = egui::Frame::new()
+        .fill(t.bg3())
+        .stroke(Stroke::new(1.0, t.border()))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    let rect = inner.response.rect;
+    let r = ui.interact(rect, inner.response.id.with("card"), Sense::click());
+    if r.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            10.0,
+            Stroke::new(1.0, t.accent.gamma_multiply(0.6)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.add_space(8.0);
+    r
+}
+
+/// Segmented tab of the side panel: icon, label and a count badge.
+fn seg_tab(ui: &mut Ui, t: &Theme, icon: Icon, label: &str, count: usize, on: bool) -> egui::Response {
+    let font = FontId::proportional(13.0);
+    let text_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font.clone(), t.fg).size().x);
+    let badge = (count > 0).then(|| count.to_string());
+    let badge_w = badge.as_ref().map_or(0.0, |b| 10.0 + 7.0 * b.len() as f32);
+    let w = 34.0 + text_w + if badge.is_some() { 8.0 + badge_w } else { 0.0 } + 12.0;
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    let p = ui.painter();
+    let hover = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
+    if on {
+        p.rect_filled(rect, 8.0, t.accent.gamma_multiply(0.16));
+        p.rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(1.0, t.accent.gamma_multiply(0.5)),
+            egui::StrokeKind::Inside,
+        );
+    } else if hover > 0.0 {
+        p.rect_filled(rect, 8.0, t.bg3().gamma_multiply(hover));
+    }
+    let color = if on { t.accent } else { t.muted().lerp_to_gamma(t.fg, hover) };
+    chrome::draw_icon(p, icon, Pos2::new(rect.min.x + 19.0, rect.center().y), color);
+    let x = rect.min.x + 34.0;
+    p.text(
+        Pos2::new(x, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        if on { t.fg } else { color },
+    );
+    if let Some(b) = badge {
+        let br = Rect::from_min_size(
+            Pos2::new(x + text_w + 8.0, rect.center().y - 8.0),
+            Vec2::new(badge_w, 16.0),
+        );
+        p.rect_filled(br, 8.0, if on { t.accent } else { t.border() });
+        p.text(
+            br.center(),
+            Align2::CENTER_CENTER,
+            b,
+            FontId::proportional(10.5),
+            if on { t.bg } else { t.fg },
+        );
+    }
+    r
+}
+
+fn section(ui: &mut Ui, t: &Theme, title: &str) {
+    ui.label(RichText::new(title.to_uppercase()).size(10.5).strong().color(t.faint()));
+    ui.add_space(6.0);
+}
+
+/// Dot with a soft halo: "alive".
+fn status_dot(ui: &mut Ui, c: Color32) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+    ui.painter().circle_filled(r.center(), 6.0, c.gamma_multiply(0.2));
+    ui.painter().circle_filled(r.center(), 3.5, c);
+}
+
+fn pill(ui: &mut Ui, t: &Theme, s: &str) {
+    egui::Frame::new()
+        .fill(t.border())
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(s).size(11.0).color(t.muted()));
+        });
+}
+
+fn bar(ui: &mut Ui, t: &Theme, frac: f32, c: Color32, h: f32) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    ui.painter().rect_filled(r, h / 2.0, t.border());
+    let mut f = r;
+    f.set_width(r.width() * frac.clamp(0.0, 1.0));
+    ui.painter().rect_filled(f, h / 2.0, c);
+}
+
+/// Tile with a big number.
+fn stat(ui: &mut Ui, t: &Theme, label: &str, value: String, sub: String) {
+    egui::Frame::new()
+        .fill(t.bg3())
+        .stroke(Stroke::new(1.0, t.border()))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(label).size(11.0).color(t.muted()));
+            ui.label(RichText::new(value).size(24.0).strong().color(t.fg));
+            ui.label(RichText::new(sub).size(11.0).color(t.faint()));
+        });
+}
+
+/// Empty state: big icon, title, hint.
+fn empty(ui: &mut Ui, t: &Theme, icon: Icon, title: &str, hint: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(18.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 22.0, t.bg3());
+        chrome::draw_icon(ui.painter(), icon, r.center(), t.muted());
+        ui.add_space(8.0);
+        ui.label(RichText::new(title).size(13.5).strong().color(t.fg));
+        ui.label(RichText::new(hint).size(12.0).color(t.muted()));
+        ui.add_space(18.0);
+    });
+}
+
 fn completion_popup(
     ui: &Ui,
     id: u64,
