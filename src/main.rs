@@ -370,6 +370,9 @@ struct App {
     /// Agents popover open, anchored at this point.
     agents_at: Option<Pos2>,
     usage: std::sync::Arc<std::sync::Mutex<Option<agents::Usage>>>,
+    /// Ports popover open, anchored at this point; last scan and when it ran.
+    ports_at: Option<Pos2>,
+    ports: (Vec<procs::Port>, f64),
     update: std::sync::Arc<std::sync::Mutex<update::State>>,
     /// Started on a folder from the command line: don't overwrite the saved session.
     ephemeral: bool,
@@ -449,6 +452,8 @@ impl App {
             }),
             title: String::new(),
             agents_at: None,
+            ports_at: None,
+            ports: (vec![], f64::NEG_INFINITY),
             usage: Default::default(),
             update: Default::default(),
             ephemeral: false,
@@ -981,14 +986,11 @@ impl App {
     }
 
     fn copy(&self, ctx: &egui::Context) -> bool {
-        match self.focused().and_then(|p| p.copy_selection()) {
-            Some(s) => {
-                ctx.copy_text(s);
-                self.focused().unwrap().clear_selection();
-                true
-            }
-            None => false,
-        }
+        let Some(p) = self.focused() else { return false };
+        let Some(s) = p.copy_selection() else { return false };
+        ctx.copy_text(s);
+        p.clear_selection();
+        true
     }
 
     fn paste(&self, text: Option<String>) {
@@ -1513,8 +1515,15 @@ impl App {
                 if b.clicked() {
                     self.agents_at = self.agents_at.is_none().then_some(b.rect.right_bottom());
                     if self.agents_at.is_some() {
+                        self.ports_at = None;
                         self.refresh_usage(ctx);
                     }
+                }
+                let b = chrome::icon_button(ui, Icon::Ports, i18n::t("Puertos abiertos"), s, t);
+                if b.clicked() {
+                    self.ports_at = self.ports_at.is_none().then_some(b.rect.right_bottom());
+                    self.ports.1 = f64::NEG_INFINITY; // rescan now
+                    self.agents_at = None;
                 }
                 if chrome::icon_button(
                     ui,
@@ -2611,6 +2620,84 @@ impl App {
         }
     }
 
+    /// Listening ports of the user's processes: open in the browser or end the process.
+    fn ports_popover(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.ports_at else { return };
+        let t = self.theme();
+        // ponytail: synchronous rescan every 2 s while open; the table read takes ~1 ms.
+        let now = ctx.input(|i| i.time);
+        if now - self.ports.1 > 2.0 {
+            self.ports = (procs::listening_ports(), now);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        let mut kill = None;
+        let area = egui::Area::new(Id::unique("ports"))
+            .order(egui::Order::Foreground)
+            .pivot(Align2::RIGHT_TOP)
+            .fixed_pos(at + Vec2::new(0.0, 4.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(t.bg2())
+                    .stroke(Stroke::new(1.0, t.border()))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(320.0);
+                        ui.label(RichText::new(i18n::t("Puertos abiertos")).size(13.0).strong().color(t.fg));
+                        ui.add_space(4.0);
+                        if self.ports.0.is_empty() {
+                            ui.label(RichText::new(i18n::t("Ningún puerto escuchando")).size(12.0).color(t.muted()));
+                        }
+                        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                            for p in &self.ports.0 {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized(
+                                        [56.0, 18.0],
+                                        egui::Label::new(
+                                            RichText::new(format!(":{}", p.port)).size(12.0).strong().color(t.accent),
+                                        ),
+                                    );
+                                    ui.add_sized(
+                                        [140.0, 18.0],
+                                        egui::Label::new(RichText::new(&p.name).size(12.0).color(t.fg)).truncate(),
+                                    )
+                                    .on_hover_text(format!("PID {}", p.pid));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let btn = |s: &str| egui::Button::new(RichText::new(s).size(11.5)).corner_radius(5);
+                                        if ui
+                                            .add(btn(i18n::t("Terminar")))
+                                            .on_hover_text(i18n::t("Termina el proceso"))
+                                            .clicked()
+                                        {
+                                            kill = Some((p.pid, p.name.clone()));
+                                        }
+                                        if ui.add(btn(i18n::t("Abrir"))).clicked() {
+                                            ctx.open_url(egui::OpenUrl::new_tab(format!("http://localhost:{}", p.port)));
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                    });
+            });
+        if let Some((pid, name)) = kill {
+            if !procs::terminate(pid) {
+                self.error = Some(format!("{} {name} (PID {pid})", i18n::pick("No se pudo cerrar", "Could not end")));
+            }
+            self.ports.1 = f64::NEG_INFINITY;
+        }
+        // Close on Esc or a click outside (the top bar toggles it itself).
+        let outside = ctx.input(|i| {
+            i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| p.y > BAR_H && !area.response.rect.contains(p))
+        });
+        if outside || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.ports_at = None;
+        }
+    }
+
     /// Ctrl+F: Enter next, Shift+Enter previous, Esc closes. The match is shown as the
     /// block selection, so Ctrl+C copies it.
     fn find_bar(&mut self, ctx: &egui::Context) {
@@ -2949,6 +3036,7 @@ impl eframe::App for App {
         }
         self.finish_update(&ctx);
         self.agents_popover(&ctx);
+        self.ports_popover(&ctx);
         self.find_bar(&ctx);
         self.error_toast(&ctx);
         // Window close (button, Alt+F4, taskbar): ask first if something is running.
@@ -3266,8 +3354,7 @@ fn editor_ui(
         p.circle_filled(Pos2::new(input.min.x + 4.0, y), 3.5, t.accent);
         let cmd = pane
             .shared
-            .lock()
-            .unwrap()
+            .locked()
             .blocks
             .back()
             .map(|b| b.cmd.lines().next().unwrap_or("").to_string())

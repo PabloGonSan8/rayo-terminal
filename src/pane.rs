@@ -367,8 +367,7 @@ impl Pane {
 
     pub fn scroll(&self, lines: i32) {
         self.shared
-            .lock()
-            .unwrap()
+            .locked()
             .term
             .scroll_display(Scroll::Delta(lines));
     }
@@ -424,8 +423,7 @@ impl Pane {
             self.write(text);
         }
         self.shared
-            .lock()
-            .unwrap()
+            .locked()
             .term
             .scroll_display(Scroll::Bottom);
     }
@@ -970,8 +968,7 @@ impl Pane {
         };
         self.write(s);
         self.shared
-            .lock()
-            .unwrap()
+            .locked()
             .term
             .scroll_display(Scroll::Bottom);
         true
@@ -980,8 +977,7 @@ impl Pane {
     pub fn text(&self, s: &str) {
         self.write(s.as_bytes().to_vec());
         self.shared
-            .lock()
-            .unwrap()
+            .locked()
             .term
             .scroll_display(Scroll::Bottom);
     }

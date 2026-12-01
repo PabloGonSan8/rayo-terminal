@@ -110,6 +110,10 @@ pub fn row_runs<T>(term: &Term<T>, line: Line) -> Row {
     let grid = term.grid();
     let row = &grid[line];
     let mut runs: Row = vec![];
+    // Column right after the last run while that run is all ASCII (mergeable).
+    // Tracked here: measuring the run text per cell was quadratic and froze the
+    // UI for ~400 ms when a long output block was frozen under the lock.
+    let mut ascii_end: Option<usize> = None;
     for c in 0..grid.columns() {
         let cell = &row[Column(c)];
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -117,19 +121,18 @@ pub fn row_runs<T>(term: &Term<T>, line: Line) -> Row {
         }
         let ch = if cell.c == '\0' { ' ' } else { cell.c };
         let flags = cell.flags & STYLE_FLAGS;
-        if let Some(last) = runs.last_mut() {
-            let contiguous = last.col as usize + last.text.chars().count() == c;
-            if ch.is_ascii()
-                && last.text.is_ascii()
-                && contiguous
-                && last.fg == cell.fg
-                && last.bg == cell.bg
-                && last.flags == flags
-            {
-                last.text.push(ch);
-                continue;
-            }
+        if let Some(last) = runs.last_mut()
+            && ch.is_ascii()
+            && ascii_end == Some(c)
+            && last.fg == cell.fg
+            && last.bg == cell.bg
+            && last.flags == flags
+        {
+            last.text.push(ch);
+            ascii_end = Some(c + 1);
+            continue;
         }
+        ascii_end = ch.is_ascii().then_some(c + 1);
         runs.push(Run {
             col: c as u16,
             text: ch.to_string(),
@@ -299,12 +302,12 @@ impl Shared {
         };
         let start = (start as i32 - h).max(-h);
         let cursor = g.cursor.point.line.0;
-        let mut last = start - 1;
-        for l in start..screen {
-            if row_has_content(&self.term, Line(l)) {
-                last = l;
-            }
-        }
+        // Last row with content, from the bottom: stops at once instead of walking
+        // the whole output (100k+ rows) on every frame under the lock.
+        let mut last = (start..screen)
+            .rev()
+            .find(|&l| row_has_content(&self.term, Line(l)))
+            .unwrap_or(start - 1);
         if with_cursor {
             last = last.max(cursor);
         }
@@ -490,6 +493,7 @@ pub fn submit(shared: &Mutex<Shared>, io: &Handle, cmd: &str) {
 mod tests {
     use super::*;
     use alacritty_terminal::term::test::TermSize;
+    use std::time::Duration;
 
     fn shared() -> Shared {
         let (tx, _rx) = mpsc::channel();
@@ -618,6 +622,29 @@ mod tests {
         let out = s.blocks.back().unwrap().output_text();
         let lines: Vec<&str> = out.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
         assert_eq!(lines, ["primera", "ultima"], "output: {out:?}");
+    }
+
+    /// Heavy output (npm install, big logs) must not starve the UI thread of the
+    /// terminal lock: a frame that waits too long is a frozen window.
+    #[test]
+    fn ui_gets_lock_during_output_flood() {
+        let (shared, io) = start_powershell(120, 40);
+        wait(&shared, "ready", &|s| s.phase == Phase::Ready);
+        submit(&shared, &io, "1..150000 | % { \"linea $_ \" + ('x' * 80) }");
+        let (mut worst, mut frames) = (Duration::ZERO, 0);
+        let t0 = Instant::now();
+        loop {
+            let t = Instant::now();
+            let done = shared.locked().blocks.back().is_some_and(|b| !b.running());
+            worst = worst.max(t.elapsed());
+            frames += 1;
+            if done || t0.elapsed().as_secs() > 60 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        eprintln!("frames {frames}, worst lock wait {worst:?}, total {:?}", t0.elapsed());
+        assert!(worst < Duration::from_millis(150), "UI waited {worst:?} for the lock");
     }
 
     fn wait(shared: &Mutex<Shared>, what: &str, ok: &dyn Fn(&Shared) -> bool) {

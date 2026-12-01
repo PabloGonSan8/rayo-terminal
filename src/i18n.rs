@@ -25,6 +25,7 @@ pub fn set(choice: &str) {
 #[cfg(windows)]
 fn system_is_spanish() -> bool {
     // Primary language id = low 10 bits of the LANGID; LANG_SPANISH = 0x0a.
+    // SAFETY: no arguments, no pointers; the call only reads the user's UI language.
     let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
     id & 0x3ff == 0x0a
 }
@@ -76,6 +77,11 @@ const EN: &[(&str, &str)] = &[
     ("Nueva pestaña  (Ctrl Shift T)", "New tab  (Ctrl Shift T)"),
     ("Ajustes  (Ctrl ,)", "Settings  (Ctrl ,)"),
     ("Agentes de IA", "AI agents"),
+    ("Puertos abiertos", "Open ports"),
+    ("Ningún puerto escuchando", "No ports listening"),
+    ("Abrir", "Open"),
+    ("Terminar", "Kill"),
+    ("Termina el proceso", "Ends the process"),
     ("Dividir hacia abajo  (Ctrl Shift E)", "Split down  (Ctrl Shift E)"),
     ("Dividir a la derecha  (Ctrl Shift D)", "Split right  (Ctrl Shift D)"),
     (

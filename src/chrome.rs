@@ -17,6 +17,7 @@ pub enum Icon {
     SplitDown,
     Gear,
     Agents,
+    Ports,
     Minimize,
     Maximize,
     Restore,
@@ -58,6 +59,13 @@ pub fn draw_icon(p: &Painter, icon: Icon, c: Pos2, color: Color32) {
                 })
                 .collect();
             p.add(egui::Shape::closed_line(pts, s));
+        }
+        // Network socket: outlet with three pins.
+        Icon::Ports => {
+            p.rect_stroke(r(13.0, 11.0), 2.0, s, egui::StrokeKind::Middle);
+            for dx in [-3.0, 0.0, 3.0] {
+                p.vline(c.x + dx, c.y - 2.5..=c.y + 1.0, s);
+            }
         }
         Icon::Minimize => {
             p.hline(c.x - 5.0..=c.x + 5.0, c.y, Stroke::new(1.0, color));

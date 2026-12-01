@@ -4,6 +4,17 @@ All notable changes to Rayo. Format: [Keep a Changelog](https://keepachangelog.c
 
 **English** · [Español](#español)
 
+## [0.3.0] — 2026-12-01
+
+### Added
+
+- **Open ports** button in the top bar: lists the TCP ports your programs are listening on (dev servers, APIs…), with **Open** (`http://localhost:<port>` in the browser) and **Kill** (ends that process). Refreshes every 2 s while open; Windows services are left out.
+
+### Fixed
+
+- Apps opened from the terminal (`code .`, `notepad`, `start chrome`…) are no longer closed with the pane or the window, nor by the Ctrl+C clean-up. Only console programs (node, python…) are ended.
+- The window no longer freezes for a moment when a command with a lot of output (npm install, long logs) finishes, and stays responsive while that output scrolls.
+
 ## [0.2.0] — 2026-11-23
 
 ### Security
@@ -78,6 +89,17 @@ Or download `rayo.exe` below and run it. Windows may show a SmartScreen warning 
 
 ## Español
 
+## [0.3.0] — 2026-12-01
+
+### Añadido
+
+- Botón **Puertos abiertos** en la barra superior: lista los puertos TCP en los que escuchan tus programas (servidores de desarrollo, APIs…), con **Abrir** (`http://localhost:<puerto>` en el navegador) y **Terminar** (cierra ese proceso). Se actualiza cada 2 s mientras está abierto; los servicios de Windows no aparecen.
+
+### Arreglado
+
+- Las aplicaciones abiertas desde la terminal (`code .`, `notepad`, `start chrome`…) ya no se cierran al cerrar el panel o la ventana, ni con la limpieza de Ctrl+C. Solo se terminan los programas de consola (node, python…).
+- La ventana ya no se queda pillada un momento cuando termina un comando con mucha salida (npm install, logs largos), y sigue fluida mientras esa salida avanza.
+
 ## [0.2.0] — 2026-11-23
 
 ### Seguridad
@@ -148,5 +170,6 @@ O descarga `rayo.exe` abajo y ábrelo. Windows puede mostrar un aviso de SmartSc
 - Rayo no se puede elegir como aplicación de terminal predeterminada de Windows 11.
 - Los bloques de comandos necesitan PowerShell. cmd, WSL y Git Bash funcionan como terminal clásica.
 
+[0.3.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.3.0
 [0.2.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.2.0
 [0.1.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.1.0
