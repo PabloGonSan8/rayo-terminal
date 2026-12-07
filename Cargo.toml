@@ -11,7 +11,7 @@ alacritty_terminal = "0.26"
 arboard = "3.7.0"
 base64 = "0.23"
 dirs = "7.0.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "accesskit"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "accesskit"] }
 egui = "0.37"
 png = "0.18"
 polling = "3.11"
