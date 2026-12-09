@@ -4,12 +4,13 @@ All notable changes to Rayo. Format: [Keep a Changelog](https://keepachangelog.c
 
 **English** · [Español](#español)
 
-## [0.4.0] — Unreleased
+## [0.4.0] — 2026-12-09
 
 ### Fixed
 
 - **Open** on a port in the Ports panel now opens it in the browser, and **Kill** works too: the card's own click area was swallowing the clicks of its buttons (#9).
 - Switching branch from the branch chip (or with `git switch` / `git checkout` typed in the shell) now updates the chip; it used to keep showing the old branch until you changed folder (#10).
+- The release again ships `rayo.exe.sha256`, so the in-app updater can install it (0.3.0 was published without it and the updater refused it).
 
 ## [0.3.0] — 2026-12-01
 
@@ -98,12 +99,13 @@ Or download `rayo.exe` below and run it. Windows may show a SmartScreen warning 
 
 ## Español
 
-## [0.4.0] — Sin publicar
+## [0.4.0] — 2026-12-09
 
 ### Corregido
 
 - **Abrir** en un puerto del panel de puertos ya lo abre en el navegador, y **Terminar** también funciona: la zona clicable de la tarjeta se comía los clics de sus botones (#9).
 - Cambiar de rama desde el chip de rama (o con `git switch` / `git checkout` escrito en la shell) ya actualiza el chip; antes seguía mostrando la rama antigua hasta cambiar de carpeta (#10).
+- La release vuelve a incluir `rayo.exe.sha256`, así que el actualizador integrado puede instalarla (la 0.3.0 salió sin él y el actualizador la rechazaba).
 
 ## [0.3.0] — 2026-12-01
 

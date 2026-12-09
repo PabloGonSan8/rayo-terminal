@@ -12,7 +12,7 @@ arboard = "3.7.0"
 base64 = "0.23"
 dirs = "7.0.0"
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "accesskit"] }
-egui = "0.37"
+egui = "0.38"
 png = "0.18"
 polling = "3.11"
 raw-window-handle = "0.6"

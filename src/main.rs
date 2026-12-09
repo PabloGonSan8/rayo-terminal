@@ -663,7 +663,7 @@ impl App {
         v.window_fill = t.bg2();
         v.extreme_bg_color = t.bg;
         v.faint_bg_color = t.bg2();
-        v.code_bg_color = t.bg3();
+        v.code.bg_color = t.bg3();
         v.window_stroke = Stroke::new(1.0, t.border());
         v.window_corner_radius = 12.into();
         v.menu_corner_radius = 8.into();
