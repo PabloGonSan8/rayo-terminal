@@ -663,7 +663,7 @@ impl App {
         v.window_fill = t.bg2();
         v.extreme_bg_color = t.bg;
         v.faint_bg_color = t.bg2();
-        v.code_bg_color = t.bg3();
+        v.code.bg_color = t.bg3();
         v.window_stroke = Stroke::new(1.0, t.border());
         v.window_corner_radius = 12.into();
         v.menu_corner_radius = 8.into();
@@ -3129,18 +3129,24 @@ enum Side {
 
 /// Rounded card; the whole card is clickable (accent outline on hover).
 fn card(ui: &mut Ui, t: &Theme, add: impl FnOnce(&mut Ui)) -> egui::Response {
-    let inner = egui::Frame::new()
-        .fill(t.bg3())
-        .stroke(Stroke::new(1.0, t.border()))
-        .corner_radius(10)
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-    let rect = inner.response.rect;
-    let r = ui.interact(rect, inner.response.id.with("card"), Sense::click());
-    if r.hovered() {
+    // The card's click sense is registered before its contents (UiBuilder::sense), so it
+    // sits *behind* them: buttons inside (Open / End on a port) get their own clicks.
+    // Registered after, it was topmost and swallowed them (issue #9).
+    let r = ui
+        .scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+            egui::Frame::new()
+                .fill(t.bg3())
+                .stroke(Stroke::new(1.0, t.border()))
+                .corner_radius(10)
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    add(ui);
+                });
+        })
+        .response;
+    let rect = r.rect;
+    if r.contains_pointer() {
         ui.painter().rect_stroke(
             rect,
             10.0,
@@ -3456,10 +3462,10 @@ fn editor_ui(
     {
         let cwd = pane.cwd().unwrap_or_default();
         let branch = match &pane.editor.branch {
-            Some((c, b)) if *c == cwd => b.clone(),
+            Some((c, ph, b)) if *c == cwd && *ph == phase => b.clone(),
             _ => {
                 let b = shell::git_branch(&cwd);
-                pane.editor.branch = Some((cwd.clone(), b.clone()));
+                pane.editor.branch = Some((cwd.clone(), phase, b.clone()));
                 b
             }
         };
@@ -3722,6 +3728,38 @@ fn elide(ui: &Ui, s: &str, font: &FontId, max: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A button inside a card gets its own click (issue #9: Open on a port did nothing).
+    #[test]
+    fn card_button_gets_the_click() {
+        let ctx = egui::Context::default();
+        let t = &theme::THEMES[0];
+        let (mut btn, mut card_hit, at) = (false, false, std::cell::Cell::new(Pos2::ZERO));
+        let mut frame = |events: Vec<Event>| {
+            let input = egui::RawInput { events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = card(ui, t, |ui| {
+                    let b = ui.button("Open");
+                    at.set(b.rect.center());
+                    btn |= b.clicked();
+                });
+                card_hit |= r.clicked();
+            });
+            out.textures_delta.clear();
+        };
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(at.get())]);
+        let press = |pressed| Event::PointerButton {
+            pos: at.get(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![press(true)]);
+        frame(vec![press(false)]);
+        assert!(btn, "button inside the card was not clicked");
+        assert!(!card_hit, "the card took the button's click");
+    }
 
     #[test]
     fn start_dir_should_read_positional_and_flag_forms() {

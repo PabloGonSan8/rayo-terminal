@@ -54,8 +54,9 @@ pub struct Editor {
     pub set_cursor_end: bool,
     /// With `set_cursor_end`: put the cursor here (char index) instead of the end.
     pub cursor_to: Option<usize>,
-    /// (cwd, git branch) cache for the context line.
-    pub branch: Option<(String, Option<String>)>,
+    /// (cwd, phase, git branch) cache for the context line. Keyed on the phase too, so
+    /// it is re-read when a command ends (`git switch` changes HEAD, not the cwd).
+    pub branch: Option<(String, Phase, Option<String>)>,
     /// Enter pressed before the shell was ready: run as soon as it is.
     pub queued: bool,
     /// Highlighted entry in the completion list.
@@ -1268,10 +1269,10 @@ pub fn save_png(img: &egui::ColorImage) -> Option<String> {
         .as_millis();
     let path = dir.join(format!("paste-{ms}.png"));
     let file = std::io::BufWriter::new(std::fs::File::create(&path).ok()?);
-    let mut enc = png::Encoder::new(file, img.size[0] as u32, img.size[1] as u32);
+    let mut enc = png::Encoder::new(file, img.resolution()[0] as u32, img.resolution()[1] as u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     enc.write_header().ok()?.write_image_data(&rgba).ok()?;
     Some(quote_path(&path.to_string_lossy()))
 }
