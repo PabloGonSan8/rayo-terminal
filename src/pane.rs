@@ -54,8 +54,9 @@ pub struct Editor {
     pub set_cursor_end: bool,
     /// With `set_cursor_end`: put the cursor here (char index) instead of the end.
     pub cursor_to: Option<usize>,
-    /// (cwd, git branch) cache for the context line.
-    pub branch: Option<(String, Option<String>)>,
+    /// (cwd, phase, git branch) cache for the context line. Keyed on the phase too, so
+    /// it is re-read when a command ends (`git switch` changes HEAD, not the cwd).
+    pub branch: Option<(String, Phase, Option<String>)>,
     /// Enter pressed before the shell was ready: run as soon as it is.
     pub queued: bool,
     /// Highlighted entry in the completion list.
