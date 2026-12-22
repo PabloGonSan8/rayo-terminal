@@ -1,5 +1,6 @@
 use crate::i18n;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -54,9 +55,8 @@ pub struct Editor {
     pub set_cursor_end: bool,
     /// With `set_cursor_end`: put the cursor here (char index) instead of the end.
     pub cursor_to: Option<usize>,
-    /// (cwd, phase, git branch) cache for the context line. Keyed on the phase too, so
-    /// it is re-read when a command ends (`git switch` changes HEAD, not the cwd).
-    pub branch: Option<(String, Phase, Option<String>)>,
+    /// (cwd, read at, git branch) cache for the context line: see `git_branch`.
+    pub branch: Option<(String, Instant, Option<String>)>,
     /// Enter pressed before the shell was ready: run as soon as it is.
     pub queued: bool,
     /// Highlighted entry in the completion list.
@@ -67,7 +67,30 @@ pub struct Editor {
     pub hist_search: bool,
 }
 
+/// Extra environment for the pane's shell (the rest is inherited).
+/// OpenCode 2 draws its own session tabs inside the pane unless the terminal says it already
+/// manages tabs; its `auto` mode checks this variable. `"tabs": {"mode": "on"}` in OpenCode's
+/// cli.json still wins. Issue #18.
+/// ponytail: not forwarded into WSL; add it to WSLENV if someone runs OpenCode there.
+fn pane_env() -> HashMap<String, String> {
+    HashMap::from([("HC_TERMINAL_ID".into(), "rayo".into())])
+}
+
 impl Editor {
+    /// Git branch of `cwd`, cached so HEAD isn't read on every frame. `Pane::poll` drops
+    /// the cache when a command ends (`git switch` changes HEAD, not the cwd); the 1 s
+    /// expiry catches switches made elsewhere (an editor, an agent, another pane).
+    pub fn git_branch(&mut self, cwd: &str) -> Option<String> {
+        if let Some((c, at, b)) = &self.branch
+            && c == cwd
+            && at.elapsed() < Duration::from_secs(1)
+        {
+            return b.clone();
+        }
+        let b = shell::git_branch(cwd);
+        self.branch = Some((cwd.to_string(), Instant::now(), b.clone()));
+        b
+    }
     pub fn on_first_line(&self) -> bool {
         !self.text.chars().take(self.cursor).any(|c| c == '\n')
     }
@@ -158,7 +181,7 @@ impl Pane {
                 Some(wd.into())
             },
             drain_on_exit: false,
-            env: Default::default(),
+            env: pane_env(),
             escape_args: true,
         };
         let ws = WindowSize {
@@ -249,6 +272,7 @@ impl Pane {
         self.exited |= s.exited;
         let running = s.phase == Phase::Running;
         if self.was_running && !running {
+            self.editor.branch = None;
             self.long_done |= s.blocks.back().is_some_and(|b| {
                 b.end.is_some_and(|e| e - b.start >= Duration::from_secs(10))
             });
@@ -296,6 +320,8 @@ impl Pane {
     }
 
     pub fn submit(&mut self, cmd: &str) {
+        // Set here, not only in `poll`: a command can start and end between two frames.
+        self.was_running = true;
         session::submit(&self.shared, &self.io, cmd);
     }
 
@@ -1360,6 +1386,29 @@ fn enter_seq(mods: Modifiers) -> &'static str {
 mod tests {
     use super::*;
 
+    /// Programs in a pane see that the terminal manages tabs, on top of the inherited env.
+    #[cfg(windows)]
+    #[test]
+    fn pane_tells_programs_it_has_tabs() {
+        let cfg = Config {
+            shell_program: "cmd.exe".into(),
+            shell_args: "/c echo [%HC_TERMINAL_ID%][%SystemRoot%]".into(),
+            ..Default::default()
+        };
+        let pane = Pane::spawn(&cfg, &egui::Context::default(), None).unwrap();
+        let t0 = Instant::now();
+        while !pane.shared.locked().exited {
+            assert!(t0.elapsed() < Duration::from_secs(15), "shell never exited");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let s = pane.shared.locked();
+        let screen: String = (0..5)
+            .map(|l| session::row_text(&session::row_runs(&s.term, Line(l))))
+            .collect();
+        let want = format!("[rayo][{}]", std::env::var("SystemRoot").unwrap());
+        assert!(screen.contains(&want), "screen: {screen:?}");
+    }
+
     #[test]
     fn find_picks_next_and_previous_with_wrap() {
         let hits = [(0, 1, 0), (0, 5, 3), (2, 0, 1)];
@@ -1410,6 +1459,48 @@ mod tests {
         assert_eq!(indexed(t, 231), Color32::from_rgb(255, 255, 255));
         assert_eq!(indexed(t, 196), Color32::from_rgb(255, 0, 0));
         assert_eq!(indexed(t, 255), Color32::from_gray(238));
+    }
+
+    /// A command that changes HEAD drops the cached branch even if no frame was drawn
+    /// while it ran (the running bar is hidden by default). Issue #10.
+    #[cfg(windows)]
+    #[test]
+    fn branch_is_reread_after_a_command() {
+        let root = std::env::temp_dir().join(format!("rayo-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/old\n").unwrap();
+        let cwd = root.to_str().unwrap().to_string();
+        let ctx = egui::Context::default();
+        let cfg = Config {
+            shell_program: "powershell.exe".into(),
+            shell_args: "-NoLogo -NoProfile".into(),
+            command_blocks: true,
+            ..Default::default()
+        };
+        let mut pane = Pane::spawn(&cfg, &ctx, Some(cwd.clone())).unwrap();
+        let wait_ready = |pane: &Pane| {
+            let t0 = Instant::now();
+            while pane.phase() != Phase::Ready {
+                assert!(t0.elapsed() < Duration::from_secs(30), "shell not ready");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait_ready(&pane);
+        pane.poll(&ctx);
+        assert_eq!(pane.editor.git_branch(&cwd).as_deref(), Some("old"));
+        pane.submit("Set-Content .git/HEAD 'ref: refs/heads/new'");
+        wait_ready(&pane);
+        pane.poll(&ctx);
+        // Checked directly: the 1 s expiry must not be what makes this pass.
+        assert!(pane.editor.branch.is_none(), "stale branch kept");
+        assert_eq!(pane.editor.git_branch(&cwd).as_deref(), Some("new"));
+        // HEAD changed by another program: picked up once the cache expires.
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/outside\n").unwrap();
+        std::thread::sleep(Duration::from_millis(1050));
+        assert_eq!(pane.editor.git_branch(&cwd).as_deref(), Some("outside"));
+        drop(pane);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

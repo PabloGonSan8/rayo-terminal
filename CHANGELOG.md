@@ -4,6 +4,17 @@ All notable changes to Rayo. Format: [Keep a Changelog](https://keepachangelog.c
 
 **English** · [Español](#español)
 
+## [0.5.0] — 2026-12-22
+
+### Changed
+
+- The **Agents** panel now ranks the AI you use most, by model or by app (Claude Code, Codex, OpenCode), over 24 h, 7 or 30 days, sorted by responses. It replaces the Claude Code usage tiles, the 5 h window bar and the per-model bars.
+
+### Fixed
+
+- OpenCode 2 no longer draws its own session tabs inside a Rayo pane. To keep them, set `"tabs": {"mode": "on"}` in OpenCode's `cli.json` (#18).
+- The branch chip could still show the old branch after a very quick command; branch switches made outside the shell (an editor, an agent) are now picked up too (#10).
+
 ## [0.4.0] — 2026-12-09
 
 ### Fixed
@@ -99,6 +110,17 @@ Or download `rayo.exe` below and run it. Windows may show a SmartScreen warning 
 
 ## Español
 
+## [0.5.0] — 2026-12-22
+
+### Cambiado
+
+- El panel de **Agentes** ahora muestra un ranking de la IA que más usas, por modelo o por aplicación (Claude Code, Codex, OpenCode), en 24 h, 7 o 30 días, ordenado por respuestas. Sustituye a las cifras de uso de Claude Code, la barra de la ventana de 5 h y las barras por modelo.
+
+### Corregido
+
+- OpenCode 2 ya no dibuja sus propias pestañas de sesión dentro de un panel de Rayo. Para conservarlas, pon `"tabs": {"mode": "on"}` en el `cli.json` de OpenCode (#18).
+- El chip de rama aún podía mostrar la rama antigua tras un comando muy rápido; ahora también se detectan los cambios de rama hechos fuera de la shell (un editor, un agente) (#10).
+
 ## [0.4.0] — 2026-12-09
 
 ### Corregido
@@ -190,6 +212,7 @@ O descarga `rayo.exe` abajo y ábrelo. Windows puede mostrar un aviso de SmartSc
 - Rayo no se puede elegir como aplicación de terminal predeterminada de Windows 11.
 - Los bloques de comandos necesitan PowerShell. cmd, WSL y Git Bash funcionan como terminal clásica.
 
+[0.5.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.5.0
 [0.4.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.4.0
 [0.3.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.3.0
 [0.2.0]: https://github.com/PabloGonSan8/rayo-terminal/releases/tag/v0.2.0

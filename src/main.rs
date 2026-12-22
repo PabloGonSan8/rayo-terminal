@@ -370,7 +370,10 @@ struct App {
     /// Right-hand panel (agents / ports) shown, and which tab.
     side_open: bool,
     side_tab: Side,
-    usage: std::sync::Arc<std::sync::Mutex<Option<agents::Usage>>>,
+    usage: std::sync::Arc<std::sync::Mutex<Option<Vec<agents::Entry>>>>,
+    /// AI ranking: index in `agents::DAYS`, and by tool instead of by model.
+    rank_period: usize,
+    rank_by_tool: bool,
     /// Last open-ports scan and when it ran.
     ports: (Vec<procs::Port>, f64),
     update: std::sync::Arc<std::sync::Mutex<update::State>>,
@@ -455,6 +458,8 @@ impl App {
             side_tab: Side::Agents,
             ports: (vec![], f64::NEG_INFINITY),
             usage: Default::default(),
+            rank_period: 1,
+            rank_by_tool: false,
             update: Default::default(),
             ephemeral: false,
             confirm: None,
@@ -2495,7 +2500,7 @@ impl App {
         }
         let (usage, ctx) = (self.usage.clone(), ctx.clone());
         std::thread::spawn(move || {
-            *usage.locked() = Some(agents::claude_usage());
+            *usage.locked() = Some(agents::usage());
             SCANNING.store(false, Ordering::Release);
             ctx.request_repaint();
         });
@@ -2518,6 +2523,7 @@ impl App {
         let agents = self.agents();
         let tab_names: Vec<String> = self.tabs.iter().map(|tb| self.tab_label(tb)).collect();
         let usage = self.usage.locked().clone();
+        let (mut period, mut by_tool) = (self.rank_period, self.rank_by_tool);
         let ports = &self.ports.0;
         let mut switch = None;
         let mut go = None;
@@ -2571,7 +2577,7 @@ impl App {
                                     t,
                                     Icon::Agents,
                                     i18n::t("Ningún agente en ejecución"),
-                                    i18n::t("Lanza claude, codex o gemini en una pestaña y aparecerá aquí."),
+                                    i18n::t("Lanza claude, codex u opencode en una pestaña y aparecerá aquí."),
                                 );
                             }
                             for (tab, id, name, what, secs) in &agents {
@@ -2603,77 +2609,40 @@ impl App {
                                 }
                             }
                             ui.add_space(14.0);
-                            section(ui, t, i18n::t("Uso de Claude Code"));
-                            let Some(u) = &usage else {
-                                ui.label(RichText::new(i18n::t("Calculando…")).size(12.0).color(t.muted()));
-                                return;
-                            };
-                            ui.columns(2, |c| {
-                                stat(
-                                    &mut c[0],
-                                    t,
-                                    i18n::t("Sesión actual (5 h)"),
-                                    agents::short(u.last_5h.total()),
-                                    format!("{} {}", u.messages_5h, i18n::pick("respuestas", "responses")),
-                                );
-                                stat(
-                                    &mut c[1],
-                                    t,
-                                    i18n::t("Últimos 7 días"),
-                                    agents::short(u.last_7d.total()),
-                                    "tokens".into(),
-                                );
-                            });
-                            if let Some(d) = u.resets_in(std::time::SystemTime::now()) {
-                                ui.add_space(10.0);
-                                let m = d.as_secs() / 60;
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(i18n::pick("Ventana de 5 h", "5 h window"))
-                                            .size(11.5)
-                                            .color(t.muted()),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} {}h {:02}m",
-                                                i18n::pick("reinicia en", "resets in"),
-                                                m / 60,
-                                                m % 60
-                                            ))
-                                            .size(11.5)
-                                            .color(t.muted()),
-                                        );
-                                    });
-                                });
-                                bar(ui, t, 1.0 - d.as_secs_f32() / (5.0 * 3600.0), t.accent, 6.0);
-                            }
-                            if !u.by_model.is_empty() {
-                                ui.add_space(14.0);
-                                section(ui, t, i18n::t("Por modelo (7 días)"));
-                                let total = u.by_model.iter().map(|m| m.1).sum::<u64>().max(1) as f32;
-                                for (model, n) in &u.by_model {
-                                    let frac = *n as f32 / total;
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(model).size(12.0).color(t.fg));
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            ui.label(
-                                                RichText::new(format!("{:.0}%", frac * 100.0))
-                                                    .size(12.0)
-                                                    .monospace()
-                                                    .color(t.muted()),
-                                            );
-                                        });
-                                    });
-                                    bar(ui, t, frac, t.branch(), 4.0);
-                                    ui.add_space(6.0);
+                            section(ui, t, i18n::t("Tu ranking de IA"));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for (i, days) in agents::DAYS.iter().enumerate() {
+                                    let label = match days {
+                                        1 => "24 h".to_string(),
+                                        d => format!("{d} {}", i18n::pick("días", "days")),
+                                    };
+                                    if chip(ui, t, &label, period == i).clicked() {
+                                        period = i;
+                                    }
                                 }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    for (tool, label) in [(true, i18n::t("Apps")), (false, i18n::t("Modelos"))] {
+                                        if chip(ui, t, label, by_tool == tool).clicked() {
+                                            by_tool = tool;
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(10.0);
+                            match &usage {
+                                None => {
+                                    ui.label(RichText::new(i18n::t("Calculando…")).size(12.0).color(t.muted()));
+                                }
+                                Some(u) => ranking_ui(ui, t, &agents::ranking(u, period, by_tool)),
                             }
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new(i18n::t("Aproximado · solo sesiones de este equipo"))
-                                    .size(11.0)
-                                    .color(t.faint()),
+                                RichText::new(i18n::t(
+                                    "Por respuestas · Claude Code, Codex y OpenCode en este equipo",
+                                ))
+                                .size(11.0)
+                                .color(t.faint()),
                             );
                         }
                         Side::Ports => {
@@ -2737,6 +2706,7 @@ impl App {
                     });
             });
         self.side_open = open;
+        (self.rank_period, self.rank_by_tool) = (period, by_tool);
         if let Some(side) = switch {
             self.toggle_side(ctx, side);
         }
@@ -3236,19 +3206,89 @@ fn bar(ui: &mut Ui, t: &Theme, frac: f32, c: Color32, h: f32) {
     ui.painter().rect_filled(f, h / 2.0, c);
 }
 
-/// Tile with a big number.
-fn stat(ui: &mut Ui, t: &Theme, label: &str, value: String, sub: String) {
+/// Small toggle of the AI ranking (period, models / apps).
+fn chip(ui: &mut Ui, t: &Theme, label: &str, on: bool) -> egui::Response {
+    let (text, fill, line) = if on {
+        (t.accent, t.accent.gamma_multiply(0.16), t.accent.gamma_multiply(0.5))
+    } else {
+        (t.muted(), Color32::TRANSPARENT, t.border())
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.5).color(text))
+            .fill(fill)
+            .stroke(Stroke::new(1.0, line))
+            .corner_radius(6)
+            .selected(on),
+    )
+}
+
+/// The most used AI in a big tile, the rest as numbered rows with bars.
+fn ranking_ui(ui: &mut Ui, t: &Theme, rows: &[agents::Row]) {
+    let Some((top, rest)) = rows.split_first() else {
+        empty(
+            ui,
+            t,
+            Icon::Agents,
+            i18n::t("Sin uso en este periodo"),
+            i18n::t("Usa Claude Code, Codex u OpenCode y verás aquí cuál usas más."),
+        );
+        return;
+    };
+    let total = rows.iter().map(|r| r.count.replies).sum::<u64>() as f32;
+    let share = |r: &agents::Row| r.count.replies as f32 / total;
+    let percent = |r: &agents::Row| match share(r) * 100.0 {
+        p if p < 1.0 => "<1%".to_string(),
+        p => format!("{p:.0}%"),
+    };
+    let detail = |r: &agents::Row| {
+        format!(
+            "{} {} · {} tokens",
+            agents::short(r.count.replies),
+            i18n::pick("respuestas", "responses"),
+            agents::short(r.count.tokens)
+        )
+    };
     egui::Frame::new()
-        .fill(t.bg3())
-        .stroke(Stroke::new(1.0, t.border()))
+        .fill(t.accent.gamma_multiply(0.10))
+        .stroke(Stroke::new(1.0, t.accent.gamma_multiply(0.5)))
         .corner_radius(10)
-        .inner_margin(egui::Margin::same(12))
+        .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(label).size(11.0).color(t.muted()));
-            ui.label(RichText::new(value).size(24.0).strong().color(t.fg));
-            ui.label(RichText::new(sub).size(11.0).color(t.faint()));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(i18n::t("La que más usas")).size(11.0).color(t.accent));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| pill(ui, t, &top.sub));
+            });
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(percent(top)).size(24.0).strong().color(t.accent));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(&top.name).size(19.0).strong().color(t.fg)).truncate());
+                    });
+                });
+            });
+            ui.add_space(4.0);
+            bar(ui, t, share(top), t.accent, 6.0);
+            ui.add_space(4.0);
+            ui.label(RichText::new(detail(top)).size(11.5).color(t.muted()));
         });
+    ui.add_space(12.0);
+    for (i, r) in rest.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{}", i + 2)).size(13.0).strong().monospace().color(t.faint()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(percent(r)).size(12.0).monospace().color(t.muted()));
+                pill(ui, t, &r.sub);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&r.name).size(13.0).color(t.fg)).truncate());
+                });
+            });
+        })
+        .response
+        .on_hover_text(detail(r));
+        bar(ui, t, share(r), t.branch(), 4.0);
+        ui.add_space(8.0);
+    }
 }
 
 /// Empty state: big icon, title, hint.
@@ -3461,14 +3501,7 @@ fn editor_ui(
 
     {
         let cwd = pane.cwd().unwrap_or_default();
-        let branch = match &pane.editor.branch {
-            Some((c, ph, b)) if *c == cwd && *ph == phase => b.clone(),
-            _ => {
-                let b = shell::git_branch(&cwd);
-                pane.editor.branch = Some((cwd.clone(), phase, b.clone()));
-                b
-            }
-        };
+        let branch = pane.editor.git_branch(&cwd);
         // Warp-style chips: folder + path, branch icon + branch.
         let chip_font = FontId::new(
             (cfg.editor_font_size - 2.0).max(10.0),

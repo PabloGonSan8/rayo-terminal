@@ -26,6 +26,9 @@ Settings, session layout and command history live in `%APPDATA%\rayo` as plain t
 can contain secrets you typed: start a command with a space to keep it out. Nothing is sent
 anywhere except the update check (`api.github.com`, once per launch).
 
+The AI ranking in the Agents panel reads, only on this computer, the local logs of Claude Code
+(`~/.claude`), Codex (`~/.codex`) and OpenCode (`~/.local/share/opencode`).
+
 ---
 
 ## Español
@@ -54,3 +57,6 @@ Los ajustes, la disposición de la sesión y el historial están en `%APPDATA%\r
 El historial puede contener secretos que hayas escrito: empieza el comando con un espacio para que
 no se guarde. No se envía nada a ningún sitio salvo la comprobación de actualizaciones
 (`api.github.com`, una vez por arranque).
+
+El ranking de IAs del panel de Agentes lee, solo en este equipo, los registros locales de Claude Code
+(`~/.claude`), Codex (`~/.codex`) y OpenCode (`~/.local/share/opencode`).

@@ -119,6 +119,8 @@ Los separadores entre paneles se arrastran con el ratón para redimensionar.
 - **Selección en bloques**: arrastra para seleccionar; Ctrl+C o clic derecho copian.
 - **Ctrl+C real**: cada panel corre en un Job Object de Windows; al interrumpir se terminan los procesos que el shell deja huérfanos (p. ej. `node` tras `pnpm dev`) y al cerrar un panel se cierra todo lo que lanzó.
 - **Ligera en reposo**: renderizado OpenGL (glow), LTO; 0 % de CPU en reposo. RAM: el proceso de Rayo con una pestaña de PowerShell midió entre ~75 y ~140 MB de working set (`Get-Process rayo`, build release, Windows 11; varía según el estado de la ventana y la GPU).
+- **Panel lateral**: *Puertos* muestra los puertos TCP en los que escuchan tus programas, con Abrir y Terminar; *Agentes* muestra los agentes de IA en marcha en tus paneles y un ranking de la IA que más usas, por modelo o por aplicación (Claude Code, Codex, OpenCode), en 24 h, 7 o 30 días. El ranking se lee de los registros locales de esas herramientas; no se envía nada.
+- **Un solo juego de pestañas**: OpenCode 2 oculta sus propias pestañas de sesión dentro de Rayo. Para conservarlas, pon `"tabs": {"mode": "on"}` en el `cli.json` de OpenCode.
 - **Cierre seguro**: cerrar un panel, una pestaña o la ventana con un comando en marcha pide confirmación (Ajustes → Terminal → Confirmar al cerrar).
 - **Historial privado**: un comando que empieza por espacio no se guarda en el historial (como `ignorespace` en bash).
 - **Aviso al terminar**: la barra de tareas parpadea cuando termina un comando de 10 s o más con Rayo en segundo plano.
