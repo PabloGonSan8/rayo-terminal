@@ -41,4 +41,4 @@ jobs:
           files: |
             target/release/rayo.exe
             target/release/rayo.exe.sha256
-          generate_release_notes: true
+          body_path: .github/release-notes/${{ github.ref_name }}.md
