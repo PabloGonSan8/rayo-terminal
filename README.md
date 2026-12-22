@@ -117,6 +117,8 @@ Drag the dividers between panes to resize them. Shortcuts are editable in Settin
 - **Links**: Ctrl + click opens URLs (and OSC 8 links).
 - **Real Ctrl+C**: each pane runs in a Windows Job Object; interrupting kills processes the shell leaves orphaned (e.g. `node` after `pnpm dev`) and closing a pane closes everything it started.
 - **Light at rest**: OpenGL rendering, LTO; 0 % CPU when idle. RAM: the Rayo process with one PowerShell tab measured between ~75 and ~140 MB working set (`Get-Process rayo`, release build, Windows 11; it varies with window and GPU state).
+- **Side panel**: *Ports* lists the TCP ports your programs listen on, with Open and Kill; *Agents* shows the AI agents running in your panes and ranks the AI you use most, by model or by app (Claude Code, Codex, OpenCode), over 24 h, 7 or 30 days. The ranking is read from those tools' local logs; nothing is sent anywhere.
+- **One set of tabs**: OpenCode 2 hides its own session tabs inside Rayo. To keep them, set `"tabs": {"mode": "on"}` in OpenCode's `cli.json`.
 - **Safe closing**: closing a pane, tab or the window while a command runs asks first (Settings → Terminal → Confirm on close).
 - **Private history**: a command that starts with a space isn't saved to the history (like bash's `ignorespace`).
 - **Notify when done**: the taskbar flashes when a command of 10 s or more ends while Rayo is in the background.
