@@ -31,7 +31,7 @@ jobs:
           $h = (Get-FileHash target/release/rayo.exe -Algorithm SHA256).Hash.ToLower()
           "$h  rayo.exe" | Out-File -Encoding ascii -NoNewline target/release/rayo.exe.sha256
           Get-Content target/release/rayo.exe.sha256
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: target/release/rayo.exe
       - uses: softprops/action-gh-release@v3
